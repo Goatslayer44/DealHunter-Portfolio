@@ -42,9 +42,8 @@ Write-Host 'recorder.py found.'
 
 # Warn (but continue) if no Python is visible right now; the watchdog
 # resolves Python again on every check, so installing Python later is fine.
-if (-not (Get-Command pythonw.exe -ErrorAction SilentlyContinue) -and
-    -not (Get-Command python.exe  -ErrorAction SilentlyContinue)) {
-    Write-Host 'WARNING: no pythonw.exe or python.exe found on PATH right now.'
+if (-not (Get-Command python.exe -ErrorAction SilentlyContinue)) {
+    Write-Host 'WARNING: no python.exe found on PATH right now.'
     Write-Host 'The watchdog will keep checking, but the recorder cannot start'
     Write-Host 'until Python is installed and on PATH.'
 }
@@ -54,13 +53,17 @@ $watchdogPath = Join-Path $botDir 'watchdog.ps1'
 
 $watchdogTemplate = @'
 # watchdog.ps1 - keeps recorder.py running. Written by Setup-KalshiRecorder.ps1.
-# Loop forever: every 5 minutes, if no python/pythonw process is running
-# recorder.py from this folder, start it again (hidden, output appended
-# to recorder.log in this folder). Paper research only.
+# Loop forever: every 5 minutes, if no python process is running
+# recorder.py from this folder, start it again with python.exe
+# (Start-Process, hidden window). Recorder stdout goes to
+# recorder.out.log and stderr to recorder.err.log in this folder;
+# watchdog events go to recorder.log. Paper research only.
 
 $botDir   = '__BOTDIR__'
 $recorder = Join-Path $botDir 'recorder.py'
 $logFile  = Join-Path $botDir 'recorder.log'
+$outLog   = Join-Path $botDir 'recorder.out.log'
+$errLog   = Join-Path $botDir 'recorder.err.log'
 
 function Write-WatchdogLog([string]$message) {
     $line = '{0} [watchdog] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $message
@@ -78,29 +81,33 @@ function Get-RecorderProcess {
 }
 
 function Start-Recorder {
-    $py = $null
-    $pyw = Get-Command pythonw.exe -ErrorAction SilentlyContinue
-    if ($pyw) {
-        $py = $pyw.Source
-    } else {
-        $pyCmd = Get-Command python.exe -ErrorAction SilentlyContinue
-        if ($pyCmd) { $py = $pyCmd.Source }
-    }
-    if (-not $py) {
-        Write-WatchdogLog 'no pythonw.exe or python.exe on PATH; cannot start recorder.'
+    $pyCmd = Get-Command python.exe -ErrorAction SilentlyContinue
+    if (-not $pyCmd) {
+        Write-WatchdogLog 'no python.exe on PATH; cannot start recorder.'
         return
     }
-    # cmd /c with >> so recorder output is APPENDED to recorder.log.
-    $inner = '"{0}" "{1}" >> "{2}" 2>&1' -f $py, $recorder, $logFile
-    Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c ' + $inner) `
-        -WorkingDirectory $botDir -WindowStyle Hidden
+    $py = $pyCmd.Source
+    # Start-Process with python.exe, hidden. Start-Process redirection
+    # overwrites its target files, so the recorder's stdout/stderr get
+    # their own logs (recorder.out.log / recorder.err.log), separate
+    # from the watchdog's recorder.log.
+    Start-Process -FilePath $py -ArgumentList ('"{0}"' -f $recorder) `
+        -WorkingDirectory $botDir -WindowStyle Hidden `
+        -RedirectStandardOutput $outLog -RedirectStandardError $errLog
     Write-WatchdogLog ("started recorder with {0}" -f $py)
 }
 
 Write-WatchdogLog 'watchdog started.'
+$seenAlive = $false
 while ($true) {
     try {
-        if (-not (Get-RecorderProcess)) {
+        if (Get-RecorderProcess) {
+            $seenAlive = $true
+        } else {
+            if ($seenAlive) {
+                Write-WatchdogLog 'recorder was running but is now gone; restarting it.'
+                $seenAlive = $false
+            }
             Start-Recorder
         }
     } catch {
