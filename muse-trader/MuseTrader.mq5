@@ -158,6 +158,8 @@ bool GetEMAs(double &f1, double &f2, double &s1, double &s2)
    double fb[], sb[];
    if(CopyBuffer(hFast, 0, 0, 3, fb) < 3) return false;
    if(CopyBuffer(hSlow, 0, 0, 3, sb) < 3) return false;
+   ArraySetAsSeries(fb, true);   // without this, CopyBuffer fills oldest-first
+   ArraySetAsSeries(sb, true);   // and fb[2] would be the still-forming bar
    f1 = fb[1]; f2 = fb[2];   // last two CLOSED bars; bar 0 is still forming
    s1 = sb[1]; s2 = sb[2];
    return true;
@@ -168,6 +170,8 @@ bool GetTrend(double &t1, double &close1)
    double tb[], px[];
    if(CopyBuffer(hTrend, 0, 0, 2, tb) < 2) return false;
    if(CopyClose(_Symbol, PERIOD_CURRENT, 0, 2, px) < 2) return false;
+   ArraySetAsSeries(tb, true);   // series indexing: [1] = last CLOSED bar
+   ArraySetAsSeries(px, true);
    t1 = tb[1]; close1 = px[1];
    return true;
 }
